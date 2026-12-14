@@ -10,6 +10,12 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+// Semua nama tim/pemain berasal dari input pengguna, jadi selalu di-escape sebelum masuk innerHTML.
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+}
+
 // State lokal
 let state = {
   userId: null,
@@ -34,24 +40,168 @@ const btnKembali = document.getElementById("btn-kembali");
 const roundRobinOptions = document.getElementById("round-robin-options");
 let currentMatchId = null;
 
+// Status aplikasi: satu tempat untuk loading, kosong, dan error (R-27).
+const appStatus = document.getElementById("app-status");
+const appStatusText = appStatus ? appStatus.querySelector(".app-status-text") : null;
+
+function setStatus(kind, message, actionLabel, action) {
+  if (!appStatus || !appStatusText) return;
+  appStatus.classList.remove("hidden", "loading", "error");
+  if (kind) appStatus.classList.add(kind);
+  appStatusText.textContent = message;
+  const oldButton = appStatus.querySelector("button");
+  if (oldButton) oldButton.remove();
+  if (actionLabel && typeof action === "function") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = actionLabel;
+    button.addEventListener("click", action);
+    appStatus.appendChild(button);
+  }
+}
+
+function clearStatus() {
+  if (!appStatus) return;
+  appStatus.classList.add("hidden");
+  appStatus.classList.remove("loading", "error");
+  if (appStatusText) appStatusText.textContent = "";
+  const oldButton = appStatus.querySelector("button");
+  if (oldButton) oldButton.remove();
+}
+
+// Dialog: fokus masuk, Tab berputar di dalam, Escape menutup, fokus kembali ke pemicu.
+let activeDialog = null;
+let dialogReturnFocus = null;
+
+function getFocusable(container) {
+  return Array.from(
+    container.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((el) => el.offsetParent !== null);
+}
+
+function openDialog(modal, returnFocus) {
+  if (!modal) return;
+  if (activeDialog && activeDialog !== modal) closeDialog(activeDialog);
+  dialogReturnFocus = returnFocus || document.activeElement;
+  activeDialog = modal;
+  modal.classList.remove("hidden");
+  const focusable = getFocusable(modal);
+  if (focusable.length > 0) {
+    focusable[0].focus();
+  } else {
+    modal.tabIndex = -1;
+    modal.focus();
+  }
+}
+
+function closeDialog(modal) {
+  if (!modal) return;
+  modal.classList.add("hidden");
+  if (activeDialog === modal) activeDialog = null;
+  if (
+    dialogReturnFocus &&
+    typeof dialogReturnFocus.focus === "function" &&
+    document.contains(dialogReturnFocus) &&
+    dialogReturnFocus.offsetParent !== null
+  ) {
+    dialogReturnFocus.focus();
+  }
+  dialogReturnFocus = null;
+}
+
+document.addEventListener("keydown", (event) => {
+  if (!activeDialog) return;
+
+  if (event.key === "Escape") {
+    event.preventDefault();
+    if (activeDialog === cameraModal) {
+      handleCloseCameraModal();
+    } else {
+      closeDialog(activeDialog);
+    }
+    return;
+  }
+
+  if (event.key !== "Tab") return;
+  const focusable = getFocusable(activeDialog);
+  if (focusable.length === 0) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+
 // Init
 document.addEventListener("DOMContentLoaded", async () => {
+  setStatus("loading", "Memuat turnamen...");
+
   if (btnKembali) {
     btnKembali.addEventListener("click", async () => {
-      if (confirm("Hapus SEMUA data dari database? Tindakan ini TIDAK BISA dikembalikan!")) {
+      if (
+        confirm(
+          "Akhiri dan hapus turnamen ini? Data turnamen aktif ini akan dihapus permanen.",
+        )
+      ) {
         try {
-          await db.from("log_activity").delete().not("timestamp", "is", null);
-          await db.from("state_turnamen").delete().not("tournaments_id", "is", null);
-          await db.from("tim").delete().not("tournaments_id", "is", null);
-          await db.from("tournaments").delete().not("nama", "is", null);
+          if (state.turnamenId) {
+            const { error: errState } = await db
+              .from("state_turnamen")
+              .delete()
+              .eq("tournaments_id", state.turnamenId);
+            if (errState) throw errState;
 
-          state = { turnamenId: null, nama: "", sistem: "single", rrType: null, players: [], matches: [], logs: [], standings: [] };
+            const { error: errTim } = await db
+              .from("tim")
+              .delete()
+              .eq("tournaments_id", state.turnamenId);
+            if (errTim) throw errTim;
+
+            if (state.nama) {
+              const { error: errLog } = await db
+                .from("log_activity")
+                .delete()
+                .eq("tournaments_nama", state.nama);
+              if (errLog) throw errLog;
+            }
+
+            let delT = db
+              .from("tournaments")
+              .delete()
+              .eq("id", state.turnamenId);
+            if (state.userId) {
+              delT = delT.eq("user_id", state.userId);
+            }
+            const { error: errT } = await delT;
+            if (errT) throw errT;
+          }
+
+          const currentUserId = state.userId;
+          state = {
+            userId: currentUserId,
+            turnamenId: null,
+            nama: "",
+            sistem: "single",
+            rrType: null,
+            players: [],
+            matches: [],
+            logs: [],
+            standings: [],
+          };
           render();
           setupSection.classList.remove("hidden");
           bracketSection.classList.add("hidden");
           document.getElementById("setup-form").reset();
+          roundRobinOptions.classList.add("hidden");
           playersInputs.innerHTML = "";
-          alert("✅ SEMUA data berhasil dihapus! Siap untuk turnamen baru.");
+          alert("Turnamen berhasil diakhiri. Siap untuk turnamen baru.");
         } catch (error) {
           alert("Error menghapus data: " + error.message);
           console.error(error);
@@ -66,16 +216,34 @@ document.addEventListener("DOMContentLoaded", async () => {
     const { data, error } = await db.auth.signInAnonymously();
     if (error) {
       console.error("Gagal login anonim:", error);
-    } else {
-      state.userId = data.user?.id;
-      console.log("Logged in anonymously:", state.userId);
+      setStatus(
+        "error",
+        "Tidak bisa terhubung ke server. Periksa koneksi internet lalu muat ulang halaman.",
+        "Coba lagi",
+        () => window.location.reload(),
+      );
+      return;
     }
+    state.userId = data.user?.id;
+    console.log("Logged in anonymously:", state.userId);
   } else {
     state.userId = session.user.id;
     console.log("Session restored:", state.userId);
   }
 
-  await checkExistingTournament();
+  const loadResult = await checkExistingTournament();
+  if (loadResult && loadResult.error) {
+    console.error("Gagal memuat turnamen:", loadResult.error);
+    setStatus(
+      "error",
+      "Turnamen gagal dimuat. Periksa koneksi lalu coba lagi.",
+      "Coba lagi",
+      () => window.location.reload(),
+    );
+    return;
+  }
+
+  clearStatus();
   render();
 });
 
@@ -103,14 +271,14 @@ document.getElementById("player-count").addEventListener("input", (e) => {
     (count % 2 !== 0 || count < 2)
   ) {
     playersInputs.innerHTML =
-      '<p style="color: var(--danger); font-size: 0.9em;">⚠️ Jumlah pemain harus genap dan minimal 2 untuk mode ini.</p>';
+      '<p class="field-error">Jumlah pemain harus genap dan minimal 2 untuk mode ini.</p>';
     return;
   }
 
   // Round Robin bisa ganjil
   if (selectedMode === "round_robin" && count < 2) {
     playersInputs.innerHTML =
-      '<p style="color: var(--danger); font-size: 0.9em;">⚠️ Minimal 2 pemain.</p>';
+      '<p class="field-error">Minimal 2 pemain.</p>';
     return;
   }
 
@@ -120,12 +288,12 @@ document.getElementById("player-count").addEventListener("input", (e) => {
     row.className = "player-row";
     row.innerHTML = `
       <div class="player-input-group">
-        <label>Pemain ${i + 1}</label>
-        <input type="text" class="p-name" placeholder="Nama Pemain" required>
+        <label for="p-name-${i}">Pemain ${i + 1}</label>
+        <input type="text" id="p-name-${i}" class="p-name" name="p-name-${i}" placeholder="Nama Pemain" required>
       </div>
       <div class="player-input-group">
-        <label>Tim ${i + 1}</label>
-        <input type="text" class="t-name" placeholder="Nama Tim" required>
+        <label for="t-name-${i}">Tim ${i + 1}</label>
+        <input type="text" id="t-name-${i}" class="t-name" name="t-name-${i}" placeholder="Nama Tim" required>
       </div>
     `;
     playersInputs.appendChild(row);
@@ -190,7 +358,12 @@ setupForm.addEventListener("submit", async (e) => {
     // 1. Buat turnamen
     const { data: turnamen, error: errT } = await db
       .from("tournaments")
-      .insert({ nama, sistem: state.sistem, user_id: state.userId })
+      .insert({
+        nama,
+        sistem: state.sistem,
+        rr_type: state.rrType,
+        user_id: state.userId,
+      })
       .select()
       .single();
 
@@ -430,7 +603,7 @@ function generateDoubleElimination() {
 
     let m11 = createMatch(3, "Lower Bracket Semi Final", true);
 
-    let m12 = createMatch(3, "Lower Bracket Final");
+    let m12 = createMatch(3, "Upper Bracket Final");
 
     let m13 = createMatch(4, "Lower Bracket Final", true);
 
@@ -719,7 +892,7 @@ function render() {
     if (state.sistem === "round_robin") {
       modeText += ` (${state.rrType === "double" ? "DOUBLE" : "SINGLE"})`;
     }
-    bracketTitle.textContent = `🏟️ ${state.nama} (${modeText})`;
+    bracketTitle.textContent = `${state.nama} (${modeText})`;
 
 
 
@@ -767,9 +940,9 @@ function renderBlacklist() {
   container.classList.remove("hidden");
   list.innerHTML = bannedTeams.map(t => `
     <div class="blacklist-card">
-      <div class="team-owner">${t.team} (${t.owner})</div>
+      <div class="team-owner">${escapeHtml(t.team)} (${escapeHtml(t.owner)})</div>
       <div class="banned-players">
-        ${Array.from(t.banned).map(p => `<div><span>${p}</span><span class="banned-badge">BANNED</span></div>`).join('')}
+        ${Array.from(t.banned).map(p => `<div><span>${escapeHtml(p)}</span><span class="banned-badge">BANNED</span></div>`).join('')}
       </div>
     </div>
   `).join("");
@@ -783,7 +956,7 @@ function renderRoundRobin() {
   standingsDiv.style.width = "100%";
   standingsDiv.style.marginBottom = "20px";
 
-  let standingsHTML = "<h4>📊 Klasemen</h4>";
+  let standingsHTML = "<h3>Klasemen</h3>";
   standingsHTML += '<div class="standings-table">';
   standingsHTML += '<div class="standings-header">';
   standingsHTML += "<span>Tim</span>";
@@ -804,14 +977,14 @@ function renderRoundRobin() {
 
   sortedStandings.forEach((s, idx) => {
     standingsHTML += '<div class="standings-row">';
-    standingsHTML += `<span class="pos-${idx + 1}">${idx + 1}. ${s.nama_tim}</span>`;
-    standingsHTML += `<span>${s.played}</span>`;
-    standingsHTML += `<span>${s.won}</span>`;
-    standingsHTML += `<span>${s.drawn}</span>`;
-    standingsHTML += `<span>${s.lost}</span>`;
-    standingsHTML += `<span>${s.gf}-${s.ga}</span>`;
-    standingsHTML += `<span>${s.gd >= 0 ? "+" : ""}${s.gd}</span>`;
-    standingsHTML += `<span class="points">${s.points}</span>`;
+    standingsHTML += `<span class="team-cell pos-${idx + 1}">${idx + 1}. ${escapeHtml(s.nama_tim)}</span>`;
+    standingsHTML += `<span data-label="Main">${s.played}</span>`;
+    standingsHTML += `<span data-label="M">${s.won}</span>`;
+    standingsHTML += `<span data-label="S">${s.drawn}</span>`;
+    standingsHTML += `<span data-label="K">${s.lost}</span>`;
+    standingsHTML += `<span data-label="MG">${s.gf}-${s.ga}</span>`;
+    standingsHTML += `<span data-label="GD">${s.gd >= 0 ? "+" : ""}${s.gd}</span>`;
+    standingsHTML += `<span class="points" data-label="Poin">${s.points}</span>`;
     standingsHTML += "</div>";
   });
 
@@ -823,7 +996,7 @@ function renderRoundRobin() {
   const matchesDiv = document.createElement("div");
   matchesDiv.className = "round";
   matchesDiv.style.width = "100%";
-  matchesDiv.innerHTML = "<h4>⚽ Jadwal Pertandingan</h4>";
+  matchesDiv.innerHTML = "<h3>Jadwal Pertandingan</h3>";
 
   const pendingMatches = state.matches.filter((m) => m.status === "pending");
   const completedMatches = state.matches.filter(
@@ -853,12 +1026,11 @@ function renderRoundRobin() {
     if (leg1Complete) {
       const startLeg2Btn = document.createElement("div");
       startLeg2Btn.style.width = "100%";
-      startLeg2Btn.style.marginBottom = "20px";
       startLeg2Btn.innerHTML = `
-        <div style="background: linear-gradient(135deg, rgba(34, 197, 94, 0.15) 0%, rgba(34, 197, 94, 0.05) 100%); border: 2px solid rgba(34, 197, 94, 0.3); border-radius: 8px; padding: 20px; text-align: center;">
-          <h4 style="color: var(--success); margin-bottom: 12px;">✅ Leg 1 Selesai! Siap untuk Leg 2</h4>
-          <button id="btn-start-leg2" style="background: var(--success); border: none; color: white; padding: 12px 30px; font-size: 1.05em; border-radius: 6px; cursor: pointer; font-weight: bold; transition: all 0.3s;">
-            🚀 Mulai Leg 2
+        <div class="leg2-callout">
+          <h3>Leg 1 selesai. Siap untuk Leg 2</h3>
+          <button type="button" id="btn-start-leg2" class="primary">
+            Mulai Leg 2
           </button>
         </div>
       `;
@@ -875,14 +1047,6 @@ function renderRoundRobin() {
             await saveState();
             render();
           };
-          btn.addEventListener("mouseenter", function () {
-            this.style.opacity = "0.9";
-            this.style.transform = "translateY(-2px)";
-          });
-          btn.addEventListener("mouseleave", function () {
-            this.style.opacity = "1";
-            this.style.transform = "translateY(0)";
-          });
         }
       }, 0);
     }
@@ -891,15 +1055,21 @@ function renderRoundRobin() {
   // Tampilkan yang belum dimainkan
   if (displayMatches.length > 0) {
     displayMatches.forEach((m) => {
-      const matchDiv = document.createElement("div");
+      const matchDiv = document.createElement("button");
+      matchDiv.type = "button";
       matchDiv.className = `match pending ${m.leg === 2 ? "leg2-match" : ""}`;
 
       let matchHTML = "";
 
+      matchHTML += `<div class="match-top">`;
+      matchHTML += `  <span class="match-status">Siap</span>`;
+      matchHTML += `  <span class="leg-label">Leg ${m.leg}</span>`;
+      matchHTML += `</div>`;
+
       matchHTML += `<div class="match-teams-header">`;
-      matchHTML += `  <div class="team-name">${m.playerA.nama_tim}</div>`;
+      matchHTML += `  <div class="team-name">${escapeHtml(m.playerA.nama_tim)}</div>`;
       matchHTML += `  <div class="vs-badge">VS</div>`;
-      matchHTML += `  <div class="team-name">${m.playerB.nama_tim}</div>`;
+      matchHTML += `  <div class="team-name">${escapeHtml(m.playerB.nama_tim)}</div>`;
       matchHTML += `</div>`;
 
       matchHTML += `<div class="match-body">`;
@@ -927,11 +1097,10 @@ function renderRoundRobin() {
         }
       }
 
-      matchHTML += `<div class="leg-label">Leg ${m.leg} (Pending)</div>`;
       matchHTML += `<div class="main-score">- : -</div>`;
       matchHTML += `</div>`;
 
-      matchHTML += `<small class="click-hint">Klik untuk input skor Leg ${m.leg}</small>`;
+      matchHTML += `<small class="click-hint">Ketuk untuk input skor leg ${m.leg}</small>`;
 
       matchDiv.innerHTML = matchHTML;
       matchDiv.onclick = () => openScoreModal(m.id);
@@ -947,7 +1116,8 @@ function renderRoundRobin() {
 
   if (displayCompletedMatches.length > 0) {
     displayCompletedMatches.forEach((m) => {
-      const matchDiv = document.createElement("div");
+      const matchDiv = document.createElement("button");
+      matchDiv.type = "button";
       matchDiv.className = `match completed ${m.leg === 2 ? "leg2-match" : ""}`;
 
       let matchHTML = "";
@@ -988,23 +1158,26 @@ function renderRoundRobin() {
       const winnerA = aggScoreA > aggScoreB;
       const winnerB = aggScoreB > aggScoreA;
 
+      matchHTML += `<div class="match-top">`;
+      matchHTML += `  <span class="match-status">Selesai</span>`;
+      matchHTML += `  <span class="leg-label">Leg ${m.leg}</span>`;
+      matchHTML += `</div>`;
+
       matchHTML += `<div class="match-teams-header">`;
-      matchHTML += `  <div class="team-name ${winnerA ? "winner" : ""}">${m.playerA.nama_tim}</div>`;
+      matchHTML += `  <div class="team-name ${winnerA ? "winner" : ""}">${escapeHtml(m.playerA.nama_tim)}</div>`;
       matchHTML += `  <div class="vs-badge">VS</div>`;
-      matchHTML += `  <div class="team-name ${winnerB ? "winner" : ""}">${m.playerB.nama_tim}</div>`;
+      matchHTML += `  <div class="team-name ${winnerB ? "winner" : ""}">${escapeHtml(m.playerB.nama_tim)}</div>`;
       matchHTML += `</div>`;
 
       matchHTML += `<div class="match-body">`;
       if (hasLeg1) {
         matchHTML += `<div class="leg-info">${leg1Str} | Leg 2: ${m.scoreA} - ${m.scoreB}</div>`;
-        matchHTML += `<div class="leg-label">Agg (Selesai)</div>`;
-      } else {
-        matchHTML += `<div class="leg-label">Leg 1 (Selesai)</div>`;
+        matchHTML += `<div class="leg-label">Agg</div>`;
       }
 
       matchHTML += `<div class="main-score">${aggScoreA} : ${aggScoreB}</div>`;
       matchHTML += `</div>`;
-      matchHTML += `<small class="click-hint">Klik untuk bagikan hasil (Poster)</small>`;
+      matchHTML += `<small class="click-hint">Ketuk untuk bagikan hasil</small>`;
 
       matchDiv.innerHTML = matchHTML;
       matchDiv.onclick = () => openShareModal(m.id);
@@ -1036,22 +1209,20 @@ function renderEliminationBracket() {
     const groupDiv = document.createElement("div");
     groupDiv.style.display = "flex";
     groupDiv.style.flexDirection = "column";
-    groupDiv.style.gap = "20px";
+    groupDiv.style.gap = "32px";
     groupDiv.style.width = "100%";
-    groupDiv.style.marginBottom = "30px";
+    groupDiv.style.marginBottom = "32px";
 
     if (lbMatches.length > 0) {
       const header = document.createElement("h3");
+      header.className = "bracket-group-title";
       header.textContent = titlePrefix;
-      header.style.textAlign = "center";
-      header.style.color = "var(--accent)";
-      header.style.width = "100%";
       groupDiv.appendChild(header);
     }
 
     const flexContainer = document.createElement("div");
     flexContainer.style.display = "flex";
-    flexContainer.style.gap = "15px";
+    flexContainer.style.gap = "32px";
     flexContainer.style.justifyContent = "center";
     flexContainer.style.flexWrap = "wrap";
 
@@ -1066,17 +1237,19 @@ function renderEliminationBracket() {
         const roundName =
           sampleMatch.roundName || (r == maxRound ? "Final" : `Ronde ${r}`);
 
-        roundDiv.innerHTML = `<h4>${roundName}</h4>`;
+        roundDiv.innerHTML = `<h3>${roundName}</h3>`;
 
         rounds[r].forEach((m) => {
           // Jangan tampilkan BYE di UI secara eksplisit agar lebih rapi, kecuali jika belum selesai
           if (m.isBye && state.sistem === "single") return;
 
-          const matchDiv = document.createElement("div");
+          const clickable = m.status === "pending" || m.status === "completed";
+          const matchDiv = document.createElement(clickable ? "button" : "div");
+          if (clickable) matchDiv.type = "button";
           matchDiv.className = `match ${m.status} ${m.winner ? "completed" : ""}`;
 
-          const playerAName = m.playerA ? m.playerA.nama_tim : "TBD";
-          const playerBName = m.playerB ? m.playerB.nama_tim : "TBD";
+          const playerAName = m.playerA ? escapeHtml(m.playerA.nama_tim) : "TBD";
+          const playerBName = m.playerB ? escapeHtml(m.playerB.nama_tim) : "TBD";
           const scoreA = m.scoreA !== null ? m.scoreA : "-";
           const scoreB = m.scoreB !== null ? m.scoreB : "-";
 
@@ -1085,7 +1258,17 @@ function renderEliminationBracket() {
           const winnerB =
             m.winnerId && m.winnerId === m.playerB?.id ? "winner" : "";
 
+          const statusLabel =
+            m.status === "completed"
+              ? "Selesai"
+              : m.status === "pending"
+                ? "Siap"
+                : "Menunggu";
+
           matchDiv.innerHTML = `
+          <div class="match-top">
+            <span class="match-status">${statusLabel}</span>
+          </div>
           <div class="match-teams-header">
             <div class="team-name ${winnerA}">${playerAName}</div>
             <div class="vs-badge">VS</div>
@@ -1094,14 +1277,14 @@ function renderEliminationBracket() {
           <div class="match-body">
             <div class="main-score">${scoreA} : ${scoreB}</div>
           </div>
-          ${m.status === "pending" ? '<small class="click-hint">Klik untuk input skor</small>' : ""}
-          ${m.status === "waiting" ? '<small class="waiting">Menunggu...</small>' : ""}
+          ${m.status === "pending" ? '<small class="click-hint">Ketuk untuk input skor</small>' : ""}
+          ${m.status === "waiting" ? '<small class="waiting">Menunggu lawan</small>' : ""}
         `;
 
           if (m.status === "pending") {
             matchDiv.onclick = () => openScoreModal(m.id);
           } else if (m.status === "completed") {
-            matchDiv.innerHTML += '<small class="click-hint" style="margin-top: 5px;">Klik untuk bagikan hasil (Poster)</small>';
+            matchDiv.innerHTML += '<small class="click-hint">Ketuk untuk bagikan hasil</small>';
             matchDiv.onclick = () => openShareModal(m.id);
           }
 
@@ -1109,7 +1292,7 @@ function renderEliminationBracket() {
         });
 
         if (roundDiv.children.length > 1) {
-          // Lebih dari sekedar <h4>
+          // Satu ronde berisi judul dan minimal satu pertandingan
           flexContainer.appendChild(roundDiv);
         }
       });
@@ -1118,8 +1301,8 @@ function renderEliminationBracket() {
     bracketContainer.appendChild(groupDiv);
   };
 
-  renderGroup(wbMatches, "🏆 Upper Bracket");
-  renderGroup(lbMatches, "🥊 Lower Bracket");
+  renderGroup(wbMatches, "Upper Bracket");
+  renderGroup(lbMatches, "Lower Bracket");
 }
 
 // Modal Skor
@@ -1163,12 +1346,12 @@ function openScoreModal(matchId) {
       const teamBWon = scoreB > scoreA;
 
       leg1Info = `
-        <div style="background: rgba(0, 240, 255, 0.05); border: 1px solid rgba(0, 240, 255, 0.2); border-radius: 6px; padding: 10px; margin: 10px 0; font-size: 0.85em;">
-          <div style="font-size: 0.75em; font-weight: bold; color: var(--accent); margin-bottom: 6px; opacity: 0.9;">📊 HASIL LEG 1</div>
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
-            <span style="flex: 1; text-align: center; ${teamAWon ? "color: var(--success); font-weight: bold;" : ""}">${m.playerA.nama_tim}</span>
-            <span style="font-weight: bold; color: var(--accent); margin: 0 8px;">${scoreA} - ${scoreB}</span>
-            <span style="flex: 1; text-align: center; ${teamBWon ? "color: var(--success); font-weight: bold;" : ""}">${m.playerB.nama_tim}</span>
+        <div class="leg1-summary">
+          <div class="micro-label">Hasil Leg 1</div>
+          <div class="leg1-line">
+            <span class="team ${teamAWon ? "is-winner" : ""}">${escapeHtml(m.playerA.nama_tim)}</span>
+            <span class="score">${scoreA} - ${scoreB}</span>
+            <span class="team ${teamBWon ? "is-winner" : ""}">${escapeHtml(m.playerB.nama_tim)}</span>
           </div>
         </div>
       `;
@@ -1176,7 +1359,7 @@ function openScoreModal(matchId) {
   }
 
   document.getElementById("match-info").innerHTML =
-    `<strong>${modalTitle}</strong><br><div class="match-teams-header" style="border:none; margin: 10px 0;"><div class="team-name">${m.playerA.nama_tim}</div><div class="vs-badge">VS</div><div class="team-name">${m.playerB.nama_tim}</div></div>${leg1Info}`;
+    `<strong>${modalTitle}</strong><div class="match-teams-header" style="border:none; margin: 8px 0 0;"><div class="team-name">${escapeHtml(m.playerA.nama_tim)}</div><div class="vs-badge">VS</div><div class="team-name">${escapeHtml(m.playerB.nama_tim)}</div></div>${leg1Info}`;
 
   // Isi form dengan data sebelumnya jika mode edit
   document.getElementById("score-a").value = isEdit ? m.scoreA : "";
@@ -1190,11 +1373,11 @@ function openScoreModal(matchId) {
   const rcLabelB = document.getElementById("redcard-label-b");
   if (rcLabelA) rcLabelA.textContent = `Tim ${m.playerA.nama_tim}`;
   if (rcLabelB) rcLabelB.textContent = `Tim ${m.playerB.nama_tim}`;
-  scoreModal.classList.remove("hidden");
+  openDialog(scoreModal);
 }
 
 document.getElementById("close-modal").onclick = () => {
-  scoreModal.classList.add("hidden");
+  closeDialog(scoreModal);
   currentMatchId = null;
 };
 
@@ -1262,9 +1445,15 @@ document.getElementById("confirm-score").onclick = async () => {
 
   await saveState();
 
-  scoreModal.classList.add("hidden");
+  closeDialog(scoreModal);
   currentMatchId = null;
   render();
+
+  const bracketHeading = document.querySelector("#bracket-section h2");
+  if (bracketHeading) {
+    bracketHeading.tabIndex = -1;
+    bracketHeading.focus();
+  }
 
   // ✅ TAMBAHKAN INI: Cek apakah Leg 1 selesai dan aktifkan Leg 2
   if (state.sistem === "round_robin" && state.rrType === "double") {
@@ -1503,8 +1692,11 @@ async function checkExistingTournament() {
       .limit(1)
       .maybeSingle();
 
-    if (errT || !turnamen) {
-      return;
+    if (errT) {
+      return { error: errT };
+    }
+    if (!turnamen) {
+      return { empty: true };
     }
 
     state.turnamenId = turnamen.id;
@@ -1617,14 +1809,14 @@ function clearRouletteTimers() {
 // Buka modal kategori
 if (btnRoulette) {
   btnRoulette.addEventListener("click", () => {
-    categoryModal.classList.remove("hidden");
+    openDialog(categoryModal, btnRoulette);
   });
 }
 
 // Tutup modal kategori
 if (closeCategoryModal) {
   closeCategoryModal.addEventListener("click", () => {
-    categoryModal.classList.add("hidden");
+    closeDialog(categoryModal);
   });
 }
 
@@ -1632,7 +1824,7 @@ if (closeCategoryModal) {
 document.querySelectorAll(".category-btn").forEach((btn) => {
   btn.addEventListener("click", async () => {
     selectedCategory = btn.dataset.category;
-    categoryModal.classList.add("hidden");
+    closeDialog(categoryModal);
 
     // Load clubs dari Supabase
     rouletteStatus.textContent = "Memuat klub...";
@@ -1675,7 +1867,7 @@ async function loadClubsForCategory(category) {
 async function openCameraModal() {
   clearRouletteTimers();
 
-  cameraModal.classList.remove("hidden");
+  openDialog(cameraModal, btnRoulette);
   faceOverlaysContainer.innerHTML = "";
   btnStartGacha.classList.add("hidden");
   noFaceWarning.classList.add("hidden");
@@ -1692,7 +1884,7 @@ async function openCameraModal() {
     rouletteStatus.textContent = "Memuat model deteksi wajah...";
     await loadFaceApiModels();
 
-    // Tunggu video play — pake event + fallback agar tidak tergantung pada 'onplay' saja
+    // Tunggu video play - pake event + fallback agar tidak tergantung pada 'onplay' saja
     rouletteVideo.onplay = () => {
       startFaceDetection();
     };
@@ -1712,7 +1904,7 @@ async function openCameraModal() {
   } catch (error) {
     console.error("Camera error:", error);
     rouletteStatus.textContent = "Gagal mengakses kamera. Pastikan izin kamera diberikan.";
-    noFaceWarning.textContent = "❌ Gagal mengakses kamera. Periksa izin browser.";
+    noFaceWarning.textContent = "Gagal mengakses kamera. Periksa izin browser.";
     noFaceWarning.classList.remove("hidden");
   }
 }
@@ -1779,9 +1971,9 @@ function startFaceDetection() {
           indicator.style.top = `${det.box.y}px`;
           indicator.style.width = `${det.box.width}px`;
           indicator.style.height = `${det.box.height}px`;
-          indicator.style.border = "3px dashed #00e676";
-          indicator.style.borderRadius = "15px";
-          indicator.style.boxShadow = "0 0 10px rgba(0,230,118,0.5)";
+          indicator.style.border = "2px solid #3ddc84";
+          indicator.style.borderRadius = "0";
+          indicator.style.boxShadow = "none";
           indicator.style.pointerEvents = "none";
           
           const label = document.createElement("div");
@@ -1790,10 +1982,10 @@ function startFaceDetection() {
           label.style.top = "-25px";
           label.style.left = "50%";
           label.style.transform = "translateX(-50%)";
-          label.style.background = "#00e676";
-          label.style.color = "#000";
+          label.style.background = "#3ddc84";
+          label.style.color = "#0b0e0c";
           label.style.padding = "2px 8px";
-          label.style.borderRadius = "10px";
+          label.style.borderRadius = "0";
           label.style.fontSize = "12px";
           label.style.fontWeight = "bold";
           label.style.whiteSpace = "nowrap";
@@ -1827,7 +2019,7 @@ if (btnStartGacha) {
     // Hentikan pelacakan
     clearInterval(faceDetectionInterval);
     btnStartGacha.classList.add("hidden");
-    rouletteStatus.textContent = "🎰 Mengundi klub...";
+    rouletteStatus.textContent = "Mengundi klub...";
 
     // Render Overlay untuk setiap wajah
     faceOverlaysContainer.innerHTML = "";
@@ -1899,7 +2091,7 @@ if (btnStartGacha) {
           spinner.name.textContent = selected.nama;
         });
         
-        rouletteStatus.textContent = "🎉 Selesai! Silakan catat hasilnya.";
+        rouletteStatus.textContent = "Selesai. Catat hasilnya.";
       }
     }, spinIntervalMs);
   });
@@ -1922,7 +2114,7 @@ function getRandomColor() {
 
 // Tutup modal kamera
 function handleCloseCameraModal() {
-  cameraModal.classList.add("hidden");
+  closeDialog(cameraModal);
 
   clearRouletteTimers();
 
@@ -2006,16 +2198,33 @@ function openShareModal(matchId) {
   const btnEditMatch = document.getElementById("btn-edit-match");
   if (btnEditMatch) {
     btnEditMatch.onclick = () => {
-      shareModal.classList.add("hidden");
+      closeDialog(shareModal);
       openScoreModal(matchId);
     };
   }
 
-  shareModal.classList.remove("hidden");
+  openDialog(shareModal, document.activeElement);
 }
 
 if (closeShareModal) {
-  closeShareModal.onclick = () => shareModal.classList.add("hidden");
+  closeShareModal.onclick = () => closeDialog(shareModal);
+}
+
+// html2canvas berat, jadi dimuat hanya saat poster pertama kali dibuat (R-40).
+let html2canvasPromise = null;
+function loadHtml2Canvas() {
+  if (window.html2canvas) return Promise.resolve(window.html2canvas);
+  if (!html2canvasPromise) {
+    html2canvasPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js";
+      script.async = true;
+      script.onload = () => resolve(window.html2canvas);
+      script.onerror = () => reject(new Error("html2canvas gagal dimuat"));
+      document.head.appendChild(script);
+    });
+  }
+  return html2canvasPromise;
 }
 
 if (btnDownloadShare) {
@@ -2026,9 +2235,10 @@ if (btnDownloadShare) {
     btnDownloadShare.disabled = true;
 
     try {
+      const html2canvas = await loadHtml2Canvas();
       const canvas = await html2canvas(card, {
         scale: 3,
-        backgroundColor: "#0f172a",
+        backgroundColor: "#0b0e0c",
         logging: false,
         useCORS: true
       });

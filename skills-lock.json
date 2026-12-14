@@ -1,6 +1,30 @@
 {
   "version": 1,
   "skills": {
+    "antislop": {
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github",
+      "skillPath": "skills/antislop/SKILL.md",
+      "computedHash": "92a348735452e0c5780e88b3334f6a4332f8747c58651e7d71989868935afe47"
+    },
+    "antislop-layoutmobile": {
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github",
+      "skillPath": "skills/antislop-layoutmobile/SKILL.md",
+      "computedHash": "205c8e0785b4baa5ea53815526ff11e0225c53a4d8c97c3cfa29f2f58a1ed7ce"
+    },
+    "antislop-ui": {
+      "source": "miqdadbadjuber/anti-slop",
+      "sourceType": "github",
+      "skillPath": "skills/antislop-ui/SKILL.md",
+      "computedHash": "ad047100b73ca7b81ace42bf44a154e8270506c3ccc68598fd4a6360112ca0c8"
+    },
+    "blublu": {
+      "source": "YotaGod/blublu",
+      "sourceType": "github",
+      "skillPath": "skills/blublu/SKILL.md",
+      "computedHash": "332530fee944ed54baea40d547c5ead3eef4c0d1fb758967b4779d2facd29559"
+    },
     "animation-vocabulary": {
       "source": "emilkowalski/skills",
       "sourceType": "github",

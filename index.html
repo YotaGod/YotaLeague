@@ -2,176 +2,194 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>Yota League</title>
   <link rel="manifest" href="manifest.json?v=2">
   <link rel="icon" href="icon-192.png?v=2">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=4">
   <!-- Supabase SDK via CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <!-- html2canvas dimuat saat pertama kali poster dibagikan (lihat app.js), bukan di awal -->
   <!-- Config lokal (gitignored). Di production, diganti oleh GitHub Actions inject. -->
-  <script src="config.local.js" onerror="console.warn('config.local.js tidak ditemukan — pastikan sudah di-setup atau ini environment production.')"></script>
+  <script src="config.local.js" onerror="console.warn('config.local.js tidak ditemukan, pastikan sudah di-setup atau ini environment production.')"></script>
 </head>
 <body>
   <header>
-    <h1>🏆 Bagan eFootball</h1>
+    <h1>Bagan eFootball</h1>
   </header>
 
   <main>
+    <div id="app-status" class="app-status hidden" role="status" aria-live="polite">
+      <p class="app-status-text"></p>
+    </div>
+
     <!-- Setup Awal -->
     <section id="setup-section">
-    <h2>Setup Turnamen Baru</h2>
-    <form id="setup-form">
-        <input type="text" id="tournament-name" placeholder="Nama Turnamen" required>
-        
-        <!-- Pemilih Mode Turnamen -->
-        <div class="mode-selector">
-        <label>Pilih Sistem Turnamen:</label>
-        <div class="mode-options">
-            <label class="mode-card">
-            <input type="radio" name="tournament-mode" value="single" checked>
-            <div class="mode-content">
-                <span class="mode-icon">🏆</span>
+      <h2>Setup Turnamen Baru</h2>
+      <p class="setup-note">Belum ada turnamen aktif. Isi form di bawah untuk memulai.</p>
+      <form id="setup-form">
+        <div class="field">
+          <label for="tournament-name">Nama Turnamen</label>
+          <input type="text" id="tournament-name" name="tournament-name" placeholder="Contoh: Liga Kampung Jumat" required>
+        </div>
+
+        <!-- Pemilih Mode Turnamen: satu pilihan utama, dua ringkas -->
+        <div class="mode-selector" role="radiogroup" aria-labelledby="mode-selector-label">
+          <label id="mode-selector-label">Sistem Turnamen</label>
+          <div class="mode-options">
+            <label class="mode-card mode-card--lead">
+              <input type="radio" name="tournament-mode" value="single" checked>
+              <div class="mode-content">
+                <span class="mode-badge">Default</span>
                 <strong>Single Elimination</strong>
                 <small>Kalah langsung gugur. Jumlah pemain harus genap.</small>
-            </div>
+              </div>
             </label>
-            
+
             <label class="mode-card">
-            <input type="radio" name="tournament-mode" value="double">
-            <div class="mode-content">
-                <span class="mode-icon">🥊</span>
+              <input type="radio" name="tournament-mode" value="double">
+              <div class="mode-content">
+                <span class="mode-badge">Alternatif</span>
                 <strong>Double Elimination</strong>
                 <small>Kalah pindah ke Lower Bracket. Harus 4 atau 8 pemain.</small>
-            </div>
+              </div>
             </label>
-            
+
             <label class="mode-card">
-            <input type="radio" name="tournament-mode" value="round_robin">
-            <div class="mode-content">
-                <span class="mode-icon">🔄</span>
+              <input type="radio" name="tournament-mode" value="round_robin">
+              <div class="mode-content">
+                <span class="mode-badge">Liga</span>
                 <strong>Round Robin</strong>
-                <small>Semua bertemu semua. Single/Double.</small>
-            </div>
+                <small>Semua bertemu semua. Single atau Double.</small>
+              </div>
             </label>
+          </div>
         </div>
-        </div>
-        
+
         <!-- Opsi tambahan untuk Round Robin -->
-        <div id="round-robin-options" class="hidden">
-        <label>Jenis Round Robin:</label>
-        <div class="radio-group">
+        <div id="round-robin-options" class="hidden" role="radiogroup" aria-labelledby="rr-type-label">
+          <label id="rr-type-label">Jenis Round Robin</label>
+          <div class="radio-group">
             <label><input type="radio" name="rr-type" value="single" checked> Single (1x bertemu)</label>
             <label><input type="radio" name="rr-type" value="double"> Double (2x bertemu)</label>
+          </div>
         </div>
+
+        <div class="field">
+          <label for="player-count">Jumlah Pemain</label>
+          <input type="number" id="player-count" name="player-count" placeholder="Contoh: 8" min="2" required>
         </div>
-        
-        <!-- ✅ TOMBOL CLUB ROULETTE -->
+        <div id="players-inputs"></div>
+        <button type="submit">Buat &amp; Mulai</button>
+      </form>
+
+      <!-- Alat bantu, di luar alur form (F-31) -->
+      <h3 class="side-tool-title">Alat bantu</h3>
       <div class="roulette-trigger">
         <button type="button" id="btn-roulette" class="roulette-btn">
-          🎰 Club Roulette
+          Club Roulette
         </button>
-        <small class="roulette-hint">Acak tim secara fun dengan deteksi wajah!</small>
+        <small class="roulette-hint">Acak tim dengan deteksi wajah.</small>
       </div>
 
       <!-- Modal Pilih Kategori -->
-      <div id="roulette-category-modal" class="modal hidden">
+      <div id="roulette-category-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="roulette-category-title">
         <div class="modal-content roulette-modal">
-          <h3> Pilih Kategori</h3>
+          <h3 id="roulette-category-title">Pilih Kategori</h3>
           <div class="category-options">
             <button type="button" class="category-btn" data-category="Premier League">
-              <span class="cat-icon">🇬🇧</span>
+              <span class="cat-icon">ENG</span>
               <span>Premier League</span>
             </button>
             <button type="button" class="category-btn" data-category="La Liga">
-              <span class="cat-icon">🇪🇸</span>
+              <span class="cat-icon">ESP</span>
               <span>La Liga</span>
             </button>
             <button type="button" class="category-btn" data-category="Serie A">
-              <span class="cat-icon">🇮🇹</span>
+              <span class="cat-icon">ITA</span>
               <span>Serie A</span>
             </button>
             <button type="button" class="category-btn" data-category="Nation">
-              <span class="cat-icon">🌍</span>
+              <span class="cat-icon">WLD</span>
               <span>Nation</span>
             </button>
             <button type="button" class="category-btn" data-category="All">
-              <span class="cat-icon">🌐</span>
+              <span class="cat-icon">ALL</span>
               <span>All</span>
             </button>
           </div>
-          <button type="button" id="close-category-modal" class="secondary" style="margin-top: 15px;">Batal</button>
+          <button type="button" id="close-category-modal" class="secondary">Batal</button>
         </div>
       </div>
 
       <!-- Modal Kamera & Roulette -->
-      <div id="roulette-camera-modal" class="modal hidden">
+      <div id="roulette-camera-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="roulette-camera-title">
         <div class="modal-content roulette-camera-modal">
-          <div class="camera-container" style="position: relative;">
-            <video id="roulette-video" autoplay playsinline muted></video>
+          <h3 id="roulette-camera-title" class="sr-only">Club Roulette</h3>
+          <div class="camera-container">
+            <video id="roulette-video" autoplay playsinline muted width="640" height="480"></video>
             <div id="face-overlays-container" style="position: absolute; top:0; left:0; width:100%; height:100%; pointer-events:none;"></div>
             <div id="no-face-warning" class="no-face-warning hidden">
-              ⚠️ Tidak ada wajah terdeteksi. Pastikan kamera aktif dan wajah Anda terlihat.
+              Tidak ada wajah terdeteksi. Pastikan kamera aktif dan wajah Anda terlihat.
             </div>
           </div>
           <div id="roulette-display" class="roulette-display">
-            <div id="roulette-status" class="roulette-status">Mendeteksi Wajah...</div>
-            <div class="roulette-actions" style="margin-top: 15px; display: flex; gap: 10px; justify-content: center;">
-              <button type="button" id="btn-start-gacha" class="primary hidden">🎰 Mulai Gacha</button>
-              <button type="button" id="close-camera-modal" class="danger">Tutup</button>
+            <div id="roulette-status" class="roulette-status" role="status" aria-live="polite">Mendeteksi wajah...</div>
+            <div class="roulette-actions">
+              <button type="button" id="btn-start-gacha" class="primary hidden">Mulai Gacha</button>
+              <button type="button" id="close-camera-modal" class="secondary">Tutup</button>
             </div>
           </div>
         </div>
       </div>
-
-        <input type="number" id="player-count" placeholder="Jumlah Pemain" min="2" required>
-        <div id="players-inputs"></div>
-        <button type="submit">Buat & Mulai</button>
-    </form>
     </section>
 
     <!-- Area Bagan -->
     <section id="bracket-section" class="hidden">
-    <div class="bracket-header">
+      <div class="bracket-header">
         <h2 id="bracket-title"></h2>
         <div class="bracket-actions">
-        <button id="btn-kembali" class="danger">🛑 Akhiri</button>
+          <button id="btn-kembali" class="danger">Akhiri</button>
         </div>
-    </div>
-    <div id="bracket-container"></div>
-    
-    <div id="blacklist-container" class="blacklist-container hidden">
-        <h3>🚫 Daftar Blacklist (Kartu Merah)</h3>
-        <div id="blacklist-list" class="blacklist-grid"></div>
-    </div>
+      </div>
+      <div id="bracket-container"></div>
 
+      <div id="blacklist-container" class="blacklist-container hidden">
+        <h3>Daftar Blacklist (Kartu Merah)</h3>
+        <div id="blacklist-list" class="blacklist-grid"></div>
+      </div>
     </section>
   </main>
 
   <!-- Modal Input Skor -->
-  <div id="score-modal" class="modal hidden">
+  <div id="score-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="score-modal-title">
     <div class="modal-content">
-      <h3>Input Skor</h3>
-      <p id="match-info"></p>
+      <h3 id="score-modal-title">Input Skor</h3>
+      <div id="match-info"></div>
       <div class="score-inputs">
-        <input type="number" id="score-a" placeholder="Skor Tim A" min="0">
-        <span>-</span>
-        <input type="number" id="score-b" placeholder="Skor Tim B" min="0">
+        <label class="score-field">
+          <span>Skor Tim A</span>
+          <input type="number" id="score-a" name="score-a" min="0" inputmode="numeric">
+        </label>
+        <span class="score-sep" aria-hidden="true">-</span>
+        <label class="score-field">
+          <span>Skor Tim B</span>
+          <input type="number" id="score-b" name="score-b" min="0" inputmode="numeric">
+        </label>
       </div>
-      <div class="redcard-section" style="margin-top: 15px; margin-bottom: 20px;">
-        <h4 style="margin-bottom: 10px; font-size: 0.9em; color: #f87171; text-align: center;">🚫 Kartu Merah (Opsional)</h4>
-        <div style="display: flex; flex-direction: column; gap: 12px; align-items: center;">
-          <div style="width: 100%;">
-            <label id="redcard-label-a" style="display: block; font-size: 0.8em; color: #a1a1aa; margin-bottom: 4px; text-align: left;">Tim A</label>
-            <input type="text" id="redcard-a" placeholder="Pisahkan dgn koma: Messi, Mbappe" style="width: 100%; box-sizing: border-box; font-size: 0.85em; padding: 10px; border: 1px solid rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.05); border-radius: 6px; color: #fff; outline: none;">
+      <div class="redcard-section">
+        <h4>Kartu Merah (Opsional)</h4>
+        <div>
+          <div>
+            <label id="redcard-label-a" for="redcard-a">Tim A</label>
+            <input type="text" id="redcard-a" placeholder="Pisahkan dgn koma: Messi, Mbappe">
           </div>
-          <div style="width: 100%;">
-            <label id="redcard-label-b" style="display: block; font-size: 0.8em; color: #a1a1aa; margin-bottom: 4px; text-align: left;">Tim B</label>
-            <input type="text" id="redcard-b" placeholder="Pisahkan dgn koma: Ronaldo, Neymar" style="width: 100%; box-sizing: border-box; font-size: 0.85em; padding: 10px; border: 1px solid rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.05); border-radius: 6px; color: #fff; outline: none;">
+          <div>
+            <label id="redcard-label-b" for="redcard-b">Tim B</label>
+            <input type="text" id="redcard-b" placeholder="Pisahkan dgn koma: Ronaldo, Neymar">
           </div>
         </div>
       </div>
@@ -181,46 +199,46 @@
   </div>
 
   <!-- Modal Share Match -->
-  <div id="share-modal" class="modal hidden">
-    <div class="modal-content" style="max-width: 500px; background: transparent; box-shadow: none;">
+  <div id="share-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="share-tournament-name">
+    <div class="modal-content share-modal-content">
       <!-- Kartu grafis yang akan di-screenshot -->
       <div id="share-graphic-card" class="share-graphic-card">
         <div class="share-header">
-          <img src="favicon.ico" alt="Logo" class="share-logo" onerror="this.style.display='none'">
+          <img src="favicon.ico" alt="" width="28" height="28" class="share-logo" onerror="this.style.display='none'">
           <h2 id="share-tournament-name">YOTA LEAGUE</h2>
         </div>
-        <div class="share-match-stage" id="share-match-stage">FINAL</div>
-        
+        <div class="share-match-stage" id="share-match-stage">Final</div>
+
         <div class="share-teams">
           <div class="share-team">
-            <div id="share-player-a" class="share-player-name" style="margin-bottom: 4px;">Pemain A</div>
+            <div id="share-player-a" class="share-player-name">Pemain A</div>
             <div id="share-team-a" class="share-team-name">TIM A</div>
           </div>
-          <div class="share-vs" style="font-size: 1.2rem; font-weight: bold; color: rgba(255,255,255,0.3); font-style: italic; padding: 0 15px;">VS</div>
+          <div class="share-vs">VS</div>
           <div class="share-team">
-            <div id="share-player-b" class="share-player-name" style="margin-bottom: 4px;">Pemain B</div>
+            <div id="share-player-b" class="share-player-name">Pemain B</div>
             <div id="share-team-b" class="share-team-name">TIM B</div>
           </div>
         </div>
 
-        <div class="share-score-container" style="margin-bottom: 25px;">
-          <div class="share-score" id="share-score" style="font-size: 4.5rem; letter-spacing: 5px;">0 - 0</div>
+        <div class="share-score-container">
+          <div class="share-score" id="share-score">0 - 0</div>
         </div>
 
         <div class="share-footer" id="share-aggregate-info">
           <!-- Info agregat untuk leg 2 akan muncul di sini -->
         </div>
       </div>
-      <div style="margin-top: 20px; text-align: center; background: #1a1f2c; padding: 20px; border-radius: 12px;">
-        <p style="margin-bottom: 15px; color: #a0aec0; font-size: 14px;">Pratinjau Hasil Pertandingan</p>
-        <button id="btn-download-share" style="width: 100%; margin-bottom: 10px;">Bagikan / Download</button>
-        <button id="btn-edit-match" class="secondary" style="width: 100%; margin-bottom: 10px; border-color: #f59e0b; color: #f59e0b;">✏️ Edit Skor (Hati-hati)</button>
-        <button id="close-share-modal" class="secondary" style="width: 100%;">Tutup</button>
+      <div class="share-actions">
+        <p>Pratinjau hasil pertandingan</p>
+        <button id="btn-download-share">Bagikan / Download</button>
+        <button id="btn-edit-match" class="secondary edit-score">Edit Skor (Hati-hati)</button>
+        <button id="close-share-modal" class="secondary">Tutup</button>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=5" defer></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

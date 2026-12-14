@@ -1,4 +1,4 @@
-const CACHE_NAME = "yota-league-v3";
+const CACHE_NAME = "yota-league-v6";
 const urlsToCache = [
   "./",
   "./index.html",
