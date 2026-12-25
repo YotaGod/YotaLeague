@@ -5,6 +5,9 @@ on:
     - cron: "0 6 * * *"   # Runs once per day at 06:00 UTC (13:00 WIB)
   workflow_dispatch:       # Allows manual runs from the Actions tab
 
+permissions:
+  actions: write
+
 jobs:
   ping-projects:
     runs-on: ubuntu-latest
@@ -95,3 +98,11 @@ jobs:
               "$DELETE_URL" || true
             echo "✅ Cleanup finished for $URL"
           done
+
+      - name: Reset 60-day workflow inactivity timer
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow enable "wake-supabase.yml" --repo "${{ github.repository }}"
+          echo "✅ Workflow 60-day inactivity timer reset."
